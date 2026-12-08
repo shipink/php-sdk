@@ -2,6 +2,7 @@
     "name": "shipink/shipink-php",
     "description": "PHP client for the Shipink API: orders, rates, shipments and labels, tracking, warehouses and carriers.",
     "type": "library",
+    "license": "MIT",
     "keywords": ["shipink", "shipping", "kargo", "sdk"],
     "homepage": "https://docs.shipink.io/api",
     "require": {

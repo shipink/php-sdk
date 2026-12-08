@@ -194,3 +194,7 @@ composer analyse
 ```
 
 The client tests run in memory; the curl tests talk to PHP's built-in server on localhost. They make no calls to Shipink.
+
+## License
+
+[MIT](LICENSE)
