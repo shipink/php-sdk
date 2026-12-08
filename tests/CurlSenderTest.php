@@ -80,6 +80,24 @@ final class CurlSenderTest extends TestCase
         (new CurlSender())->send('GET', self::$base . '/orders?sleep=2', [], null, 0.3);
     }
 
+    public function testASlowAnswerOnAReusedConnectionIsStillATimeout(): void
+    {
+        $sender = new CurlSender();
+        $sender->send('GET', self::$base . '/orders', [], null, 5.0); // opens the connection
+
+        $this->expectException(TimeoutException::class);
+        $sender->send('GET', self::$base . '/orders?sleep=2', [], null, 0.3);
+    }
+
+    public function testCurlOptionsCannotReplaceWhatTheRequestNeeds(): void
+    {
+        $sender = new CurlSender(curlOptions: [CURLOPT_HTTPHEADER => ['X-Other: 1'], CURLOPT_URL => 'http://127.0.0.1:1/']);
+
+        $response = $sender->send('GET', self::$base . '/orders', ['Authorization' => 'Bearer t'], null, 5.0);
+
+        self::assertSame('Bearer t', json_decode($response->body, true)['authorization']);
+    }
+
     public function testAnUnreachableServerIsAConnectionError(): void
     {
         $socket = stream_socket_server('tcp://127.0.0.1:0');

@@ -94,7 +94,7 @@ use Shipink\Token\FileTokenStore;
 $shipink = new Client($username, $password, tokenStore: new FileTokenStore('/var/app/storage'));
 ```
 
-`FileTokenStore` writes a file that only the PHP user can read; point it at a directory that is not served over the web. To keep the token in APCu, Redis or your framework's cache instead, implement `Shipink\Token\TokenStore` (two methods, `load` and `save`).
+`FileTokenStore` writes a file that only the PHP user can read. Give it a directory of your own that is not served over the web and that other users of the machine cannot write to; a shared one such as `/tmp` is not safe. To keep the token in APCu, Redis or your framework's cache instead, implement `Shipink\Token\TokenStore` (two methods, `load` and `save`).
 
 Within one process, create one `Client` and share it: that reuses the token and the connection.
 

@@ -180,6 +180,16 @@ final class Transport
             $failed = $wrapped && ($parsed['success'] ?? null) === false;
 
             if ($response->status >= 200 && $response->status < 300 && !$failed) {
+                if ($parsed === null && !in_array(trim($response->body), ['', 'null'], true)) {
+                    // A proxy's HTML page with a 200, for example.
+                    throw new ApiException(
+                        $response->status,
+                        null,
+                        "Shipink answered $path with something that is not JSON.",
+                        [],
+                        self::snippet($response->body),
+                    );
+                }
                 if (!$wrapped) {
                     return [$parsed, null];
                 }
@@ -245,8 +255,9 @@ final class Transport
         if ($this->refresh !== null) {
             try {
                 $token = $this->requestToken(['refresh_token' => $this->refresh]);
-            } catch (ApiException) {
+            } catch (AuthException) {
                 $token = null; // the refresh token expired too: full login
+                $this->refresh = null; // do not offer it again
             }
         }
         $token ??= $this->requestToken(['username' => $this->username, 'password' => $this->password]);
@@ -301,15 +312,17 @@ final class Transport
 
         // /token speaks OAuth: {"error": "invalid_grant", "error_description": "..."}.
         $meta = is_array($body['meta'] ?? null) ? $body['meta'] : [];
-        throw new AuthException(
-            $response->status,
-            self::text($body['error'] ?? null) ?? self::text($meta['code'] ?? null),
-            self::text($body['error_description'] ?? null)
-                ?? self::text($meta['message'] ?? null)
-                ?? "Shipink login failed with HTTP {$response->status}.",
-            [],
-            self::snippet($response->body),
-        );
+        // Only these say the credentials were turned down. A 5xx or 429 says nothing about them.
+        $rejected = in_array($response->status, [400, 401, 403], true);
+        $code = self::text($body['error'] ?? null) ?? self::text($meta['code'] ?? null);
+        $message = self::text($body['error_description'] ?? null)
+            ?? self::text($meta['message'] ?? null)
+            ?? self::text($body['message'] ?? null)
+            ?? "Shipink login failed with HTTP {$response->status}.";
+        $raw = self::snippet($response->body);
+        throw $rejected
+            ? new AuthException($response->status, $code, $message, [], $raw)
+            : new ApiException($response->status, $code, $message, [], $raw);
     }
 
     // ─── Small helpers ──────────────────────────────────────────────────────
@@ -319,6 +332,9 @@ final class Transport
      */
     private static function encode(array $body): string
     {
+        if ($body === []) {
+            return '{}'; // PHP would write an empty array as []
+        }
         try {
             return json_encode(
                 $body,

@@ -159,7 +159,118 @@ final class ClientTest extends TestCase
         }
     }
 
+    public function testALoginServiceThatIsDownIsNotAnAuthError(): void
+    {
+        $api = FakeApi::always(200, self::ONE_ORDER);
+        $api->token = static fn (): array => [503, '<html>Service Unavailable</html>'];
+
+        try {
+            $api->client()->orders->get('a');
+            self::fail('expected an ApiException');
+        } catch (ApiException $e) {
+            self::assertNotInstanceOf(AuthException::class, $e);
+            self::assertSame(503, $e->status);
+        }
+    }
+
+    public function testAFailingRefreshIsNotMistakenForAnExpiredOne(): void
+    {
+        $api = FakeApi::always(200, self::ONE_ORDER);
+        $shipink = $api->client();
+        $shipink->orders->get('a');
+
+        $api->token = static fn (): array => [502, ''];
+        $api->now += 2 * 3600;
+        try {
+            $shipink->orders->get('b');
+            self::fail('expected an ApiException');
+        } catch (ApiException $e) {
+            self::assertSame(502, $e->status);
+            self::assertCount(2, $api->tokenCalls()); // login, failed refresh; no second login
+        }
+
+        // The refresh token is still good once the service is back.
+        $api->token = null;
+        $shipink->orders->get('c');
+        self::assertSame('{"refresh_token":"refresh-1"}', $api->tokenCalls()[2]['body']);
+    }
+
+    public function testARejectedRefreshTokenIsNotOfferedAgain(): void
+    {
+        $api = FakeApi::always(200, self::ONE_ORDER);
+        $shipink = $api->client();
+        $shipink->orders->get('a');
+
+        $api->token = static fn (): array => [401, '{"error":"invalid_grant"}'];
+        $api->now += 2 * 3600;
+        foreach (['b', 'c'] as $id) {
+            try {
+                $shipink->orders->get($id);
+                self::fail('expected an AuthException');
+            } catch (AuthException) {
+            }
+        }
+
+        // login; refresh + login; login only
+        self::assertCount(4, $api->tokenCalls());
+        self::assertStringContainsString('password', $api->tokenCalls()[3]['body']);
+    }
+
+    public function testTheFileTokenStoreReadsOnlyItsOwnFiles(): void
+    {
+        $directory = sys_get_temp_dir() . '/shipink-test-' . bin2hex(random_bytes(6));
+        mkdir($directory);
+        $token = ['access' => 'a', 'refresh' => 'r', 'expires_at' => 5000.0];
+        try {
+            $store = new FileTokenStore($directory);
+            $store->save('k', $token);
+            self::assertSame($token, $store->load('k'));
+
+            // A link to a token file somewhere else is not followed.
+            $elsewhere = $directory . '/elsewhere.json';
+            rename($directory . '/shipink-token-k.json', $elsewhere);
+            if (@symlink($elsewhere, $directory . '/shipink-token-k.json')) {
+                self::assertNull($store->load('k'));
+            }
+
+            // A directory that is not there keeps nothing, and leaves nothing in the system's own.
+            $before = glob(sys_get_temp_dir() . '/shipink*') ?: [];
+            $missing = new FileTokenStore($directory . '/missing');
+            $missing->save('k', $token);
+            self::assertNull($missing->load('k'));
+            self::assertSame($before, glob(sys_get_temp_dir() . '/shipink*') ?: []);
+
+            $this->expectException(\InvalidArgumentException::class);
+            new FileTokenStore('');
+        } finally {
+            array_map('unlink', glob($directory . '/*') ?: []);
+            rmdir($directory);
+        }
+    }
+
     // ─── Reading answers ────────────────────────────────────────────────────
+
+    public function testA2xxAnswerThatIsNotJsonIsAnError(): void
+    {
+        $api = FakeApi::always(200, '<html>Welcome to the proxy</html>');
+
+        try {
+            $api->client()->carriers->list();
+            self::fail('expected an ApiException');
+        } catch (ApiException $e) {
+            self::assertSame(200, $e->status);
+            self::assertStringContainsString('not JSON', $e->getMessage());
+        }
+    }
+
+    public function testAnEmptyBodyIsSentAsAnObject(): void
+    {
+        $api = FakeApi::always(200, self::ONE_ORDER);
+
+        $api->client()->orders->update('a', []);
+
+        self::assertSame('{}', $api->apiCalls()[0]['body']);
+    }
 
     public function testReadsWrappedAndBareAnswers(): void
     {
